@@ -13,7 +13,6 @@ allprojects {
 
     repositories {
         mavenCentral()
-        maven("https://s01.oss.sonatype.org/content/repositories/snapshots/")
         maven("https://repo.papermc.io/repository/maven-public")
     }
 }
@@ -32,8 +31,8 @@ subprojects {
         jvmToolchain(25)
         compilerOptions {
             jvmTarget = JvmTarget.JVM_25
-            languageVersion = KotlinVersion.KOTLIN_2_4
-            apiVersion = KotlinVersion.KOTLIN_2_4
+            languageVersion = KotlinVersion.KOTLIN_2_5
+            apiVersion = KotlinVersion.KOTLIN_2_5
         }
     }
 

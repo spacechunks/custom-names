@@ -20,36 +20,58 @@ import space.chunks.customname.api.CustomName
 import java.util.HashMap
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 class CustomNameImpl(
-    private val targetEntity: Entity,
+    private val entity: Entity,
 ) : CustomName {
 
-    private val textOffset = AtomicReference(calculateTextOffset())
     private val seeThroughDisplayId: Int = Entity.generateId()
     private val textDisplayId: Int = Entity.generateId()
 
     private val trackedViewers = ConcurrentHashMap.newKeySet<Player>()
-    private val nameCallback = AtomicReference<(viewer: Audience) -> Component?>({ null })
-    private val targetEntitySneaking = AtomicBoolean(targetEntity.isSneaking && targetEntity.vehicle == null)
-    private val carryingPassengers = AtomicBoolean(targetEntity.hasPassenger())
-    private val targetEntityInvisible = AtomicBoolean(isTargetEntityInvisible())
-    private val hidden = AtomicBoolean()
+    private val state = AtomicReference(withEntityState(CustomNameState()))
+    private val syncedState = AtomicReference(state.get())
+    private val ticks = AtomicInteger()
 
-    fun update() {
-        if (!isVisible()) return
-        if (trackedViewers.isEmpty()) return
+    @Synchronized
+    fun tick() {
+        val new = state.get()
+        if (new.removed) return
 
-        val riderPacket = getRiderPacket()
-        for (player in trackedViewers) {
-            player.sendPacket(riderPacket)
-        }
+        val old = syncedState.getAndSet(new)
+        syncChanges(old, new)
+
+        updateViewers()
+        if (ticks.incrementAndGet() % RIDER_SYNC_INTERVAL == 0) syncRider()
+
+        state.updateAndGet(::withEntityState)
     }
 
-    fun updateViewers() {
-        val currentViewers = targetEntity.viewers
+    private fun syncChanges(old: CustomNameState, new: CustomNameState) {
+        if (old.isVisible() != new.isVisible()) return syncVisibility()
+        if (!new.isVisible()) return
+
+        if (old.sneaking != new.sneaking) syncData()
+        if (old.textOffset != new.textOffset) syncTextOffset()
+    }
+
+    @Synchronized
+    fun remove() {
+        state.updateAndGet { it.copy(removed = true) }
+        for (player in trackedViewers) {
+            sendDestroyPacket(player)
+        }
+        trackedViewers.clear()
+    }
+
+    fun removeViewer(player: Player) {
+        trackedViewers.remove(player)
+    }
+
+    private fun updateViewers() {
+        val currentViewers = entity.viewers
         for (viewer in currentViewers) {
             if (trackedViewers.add(viewer) && isVisible()) {
                 sendSpawnPackets(viewer)
@@ -67,72 +89,41 @@ class CustomNameImpl(
     }
 
     override fun setName(nameCallback: (viewer: Audience) -> Component?) {
-        this.nameCallback.set(nameCallback)
+        state.updateAndGet { it.copy(nameCallback = nameCallback) }
         syncData()
-    }
-
-    fun setTargetEntitySneaking(sneaking: Boolean) {
-        if (targetEntitySneaking.getAndSet(sneaking) == sneaking) return
-        syncData()
-    }
-
-    fun setCarryingPassengers(carrying: Boolean) {
-        if (carryingPassengers.getAndSet(carrying) == carrying) return
-        syncVisibility()
-    }
-
-    fun setTargetEntityInvisible(invisible: Boolean) {
-        if (targetEntityInvisible.getAndSet(invisible) == invisible) return
-        syncVisibility()
-    }
-
-    // the attachments scale with the entity, so the offset changes along with the scale attribute
-    fun updateTextOffset() {
-        val offset = calculateTextOffset()
-        if (textOffset.getAndSet(offset) == offset) return
-        if (!isVisible()) return
-
-        for (player in trackedViewers) {
-            player.sendPackets(
-                BundlePacket(),
-                translationPacket(seeThroughDisplayId),
-                translationPacket(textDisplayId),
-                BundlePacket(),
-            )
-        }
     }
 
     override fun setHidden(hidden: Boolean) {
-        this.hidden.set(hidden)
-        syncVisibility()
+        state.updateAndGet { it.copy(hidden = hidden) }
     }
 
-    override fun getName(viewer: Audience): Component? = nameCallback.get()(viewer)
-    override fun getTargetEntityId(): UUID = targetEntity.uuid
-    override fun isHidden(): Boolean = hidden.get()
+    override fun getName(viewer: Audience): Component? = state.get().nameCallback(viewer)
+    override fun getTargetEntityId(): UUID = entity.uuid
+    override fun isHidden(): Boolean = state.get().hidden
 
-    fun isVisible(): Boolean = !hidden.get() && !carryingPassengers.get() && !targetEntityInvisible.get()
-    fun getTargetEntity(): Entity = targetEntity
+    private fun isVisible(): Boolean = syncedState.get().isVisible()
 
-    // vanilla hides the name tag of invisible entities and spectators
-    fun isTargetEntityInvisible(): Boolean =
-        targetEntity.isInvisible || targetEntity is Player && targetEntity.gameMode == GameMode.SPECTATOR
+    private fun withEntityState(state: CustomNameState): CustomNameState =
+        state.copy(
+            sneaking = entity.isSneaking && entity.vehicle == null,
+            carryingPassengers = entity.hasPassenger(),
+            invisible = entity.isInvisible || entity is Player && entity.gameMode == GameMode.SPECTATOR,
+            textOffset = calculateTextOffset(),
+        )
 
-    fun getRiderPacket(): SetPassengersPacket {
-        val passengerIds = targetEntity.passengers.map { passenger -> passenger.entityId }
-        if (!isVisible()) return SetPassengersPacket(targetEntity.entityId, passengerIds)
-        return SetPassengersPacket(targetEntity.entityId, passengerIds + seeThroughDisplayId + textDisplayId)
+    private fun getRiderPacket(): SetPassengersPacket {
+        val passengerIds = entity.passengers.map { passenger -> passenger.entityId }
+        if (!isVisible()) return SetPassengersPacket(entity.entityId, passengerIds)
+        return SetPassengersPacket(entity.entityId, passengerIds + seeThroughDisplayId + textDisplayId)
     }
 
-    // vanilla draws the top of a name tag 0.5 above its attachment, but a text display draws the bottom of its text at its origin
     private fun calculateTextOffset(): Double =
         attachmentOffset("NAME_TAG") + NAMETAG_OFFSET - LINE_HEIGHT - attachmentOffset("PASSENGER")
 
-    // minecraft falls back to the entity height for missing attachments, so we do the same
     private fun attachmentOffset(attachment: String): Double {
-        val entityType = targetEntity.entityType
+        val entityType = entity.entityType
         val offset = entityType.entityAttachments(attachment)?.firstOrNull()?.y() ?: entityType.height()
-        val scale = (targetEntity as? LivingEntity)?.getAttributeValue(Attribute.SCALE) ?: 1.0
+        val scale = (entity as? LivingEntity)?.getAttributeValue(Attribute.SCALE) ?: 1.0
         return offset * scale
     }
 
@@ -150,14 +141,33 @@ class CustomNameImpl(
         }
     }
 
+    private fun syncTextOffset() {
+        for (player in trackedViewers) {
+            player.sendPackets(
+                BundlePacket(),
+                translationPacket(seeThroughDisplayId),
+                translationPacket(textDisplayId),
+                BundlePacket(),
+            )
+        }
+    }
+
+    private fun syncRider() {
+        if (!isVisible()) return
+
+        val riderPacket = getRiderPacket()
+        for (player in trackedViewers) {
+            player.sendPacket(riderPacket)
+        }
+    }
+
     private fun sendDestroyPacket(player: Player) {
         player.sendPacket(DestroyEntitiesPacket(listOf(seeThroughDisplayId, textDisplayId)))
     }
 
-    // vanilla draws a name tag twice, a faded pass with background through walls and a solid pass on top, sneaking only keeps the faded one
     private fun syncDataPackets(viewer: Player): Array<EntityMetaDataPacket> {
         val name = getName(viewer)
-        val sneaking = targetEntitySneaking.get()
+        val sneaking = syncedState.get().sneaking
         val text = name ?: Component.empty()
         val backgroundFlag = if (name == null) 0 else DEFAULT_BACKGROUND_FLAG
         val seeThroughFlag = if (sneaking) 0 else SEE_THROUGH_FLAG
@@ -194,7 +204,7 @@ class CustomNameImpl(
             entityId,
             UUID.randomUUID(),
             EntityType.TEXT_DISPLAY,
-            targetEntity.position.add(0.0, attachmentOffset("PASSENGER"), 0.0),
+            entity.position.add(0.0, attachmentOffset("PASSENGER"), 0.0),
             0f,
             0,
             Vec.ZERO,
@@ -202,7 +212,7 @@ class CustomNameImpl(
 
     private fun initialDataPacket(entityId: Int, opacity: Byte): EntityMetaDataPacket {
         val entries = HashMap<Int, Metadata.Entry<*>>()
-        entries[MetadataDef.Display.TRANSLATION.index()] = Metadata.Vector3(Vec(0.0, textOffset.get(), 0.0))
+        entries[MetadataDef.Display.TRANSLATION.index()] = translation()
         entries[MetadataDef.Display.BILLBOARD_CONSTRAINTS.index()] = Metadata.Byte(BILLBOARD_CENTER)
         entries[MetadataDef.TextDisplay.LINE_WIDTH.index()] = Metadata.VarInt(Int.MAX_VALUE)
         entries[MetadataDef.TextDisplay.BACKGROUND_COLOR.index()] = Metadata.VarInt(0)
@@ -210,13 +220,25 @@ class CustomNameImpl(
         return EntityMetaDataPacket(entityId, entries)
     }
 
-    private fun translationPacket(entityId: Int): EntityMetaDataPacket {
-        val entries = HashMap<Int, Metadata.Entry<*>>()
-        entries[MetadataDef.Display.TRANSLATION.index()] = Metadata.Vector3(Vec(0.0, textOffset.get(), 0.0))
-        return EntityMetaDataPacket(entityId, entries)
+    private fun translationPacket(entityId: Int): EntityMetaDataPacket =
+        EntityMetaDataPacket(entityId, mapOf(MetadataDef.Display.TRANSLATION.index() to translation()))
+
+    private fun translation(): Metadata.Entry<*> = Metadata.Vector3(Vec(0.0, syncedState.get().textOffset, 0.0))
+
+    private data class CustomNameState(
+        val nameCallback: (viewer: Audience) -> Component? = { null },
+        val hidden: Boolean = false,
+        val sneaking: Boolean = false,
+        val carryingPassengers: Boolean = false,
+        val invisible: Boolean = false,
+        val textOffset: Double = 0.0,
+        val removed: Boolean = false,
+    ) {
+        fun isVisible(): Boolean = !hidden && !carryingPassengers && !invisible
     }
 
     private companion object {
+        const val RIDER_SYNC_INTERVAL = 20
         const val NAMETAG_OFFSET = 0.5
         const val LINE_HEIGHT = 9 * 0.025
         const val BILLBOARD_CENTER: Byte = 3

@@ -10,7 +10,6 @@ class EntityRemoveListener : Listener {
 
     @EventHandler
     fun onEntityRemove(event: EntityRemoveFromWorldEvent) {
-        // players are removed from the world on death, respawn and world change too, quitting is handled separately
         if (event.entity is Player) return
         CustomNameStorage.remove(event.entity.uniqueId)
     }

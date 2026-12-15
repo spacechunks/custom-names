@@ -14,7 +14,9 @@ import java.lang.reflect.Constructor
 object DataAccessors {
 
     private val reflectionRemapper = ReflectionRemapper.forReobfMappingsInPaperJar()
-    private val setPassengersConstructor: Constructor<ClientboundSetPassengersPacket> = initSetPassengersConstructor()
+    private val setPassengersConstructor: Constructor<ClientboundSetPassengersPacket> =
+        ClientboundSetPassengersPacket::class.java.getDeclaredConstructor(FriendlyByteBuf::class.java)
+            .apply { isAccessible = true }
 
     val DATA_TRANSLATION_ID: EntityDataAccessor<Vector3fc> =
         get(Display::class.java, "DATA_TRANSLATION_ID")
@@ -42,12 +44,6 @@ object DataAccessors {
         buf.writeVarInt(vehicleId)
         buf.writeVarIntArray(passengerIds)
         return setPassengersConstructor.newInstance(buf)
-    }
-
-    private fun initSetPassengersConstructor(): Constructor<ClientboundSetPassengersPacket> {
-        val constructor = ClientboundSetPassengersPacket::class.java.getDeclaredConstructor(FriendlyByteBuf::class.java)
-        constructor.isAccessible = true
-        return constructor
     }
 
     private fun <T : Any> get(clazz: Class<*>, name: String): EntityDataAccessor<T> {

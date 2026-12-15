@@ -11,8 +11,6 @@ class CustomNameManagerImpl : CustomNameManager<Entity> {
 
         val customName = CustomNameImpl(entity)
         CustomNameStorage.register(entity.uuid, customName)
-        customName.setHidden(false)
-
         return customName
     }
 
