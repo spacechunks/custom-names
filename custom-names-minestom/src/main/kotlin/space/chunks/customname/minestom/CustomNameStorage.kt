@@ -9,26 +9,18 @@ object CustomNameStorage {
 
     fun getAll(): Collection<CustomNameImpl> = storage.values
 
-    fun getCustomPlayerName(uuid: UUID): CustomNameImpl? = storage[uuid]
+    fun get(uuid: UUID): CustomNameImpl? = storage[uuid]
 
-    fun register(entityId: UUID, name: CustomNameImpl) {
-        storage[entityId] = name
+    fun register(uuid: UUID, name: CustomNameImpl) {
+        storage[uuid] = name
     }
 
-    fun remove(uuid: UUID): CustomNameImpl? {
-        val name = storage.remove(uuid)
-        name?.setHidden(true)
-        return name
-    }
-
-    fun remove(uuid: UUID, name: CustomNameImpl): Boolean {
-        val removed = storage.remove(uuid, name)
-        if (removed) name.setHidden(true)
-        return removed
+    fun remove(uuid: UUID) {
+        storage.remove(uuid)?.remove()
     }
 
     fun clear() {
-        storage.values.forEach { name -> name.setHidden(true) }
+        storage.values.forEach { it.remove() }
         storage.clear()
     }
 

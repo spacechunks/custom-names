@@ -5,39 +5,24 @@ import java.util.concurrent.ConcurrentHashMap
 
 object CustomNameStorage {
 
-    private val storage: MutableMap<UUID, CustomNameImpl> = ConcurrentHashMap()
+    private val storage = ConcurrentHashMap<UUID, CustomNameImpl>()
 
-    fun getAll(): Collection<CustomNameImpl> = storage.values
+    fun get(uuid: UUID): CustomNameImpl? = storage[uuid]
 
-    fun getCustomPlayerName(uuid: UUID): CustomNameImpl? = storage[uuid]
-
-    fun register(entityId: UUID, name: CustomNameImpl) {
-        storage[entityId] = name
+    fun register(uuid: UUID, name: CustomNameImpl) {
+        storage[uuid] = name
     }
 
-    fun remove(uuid: UUID): CustomNameImpl? {
-        val name = storage.remove(uuid)
-        if (name != null) {
-            name.cancelUpdateTask()
-            name.setHidden(true)
-        }
-        return name
+    fun remove(uuid: UUID) {
+        storage.remove(uuid)?.remove()
     }
 
-    fun remove(uuid: UUID, name: CustomNameImpl): Boolean {
-        val removed = storage.remove(uuid, name)
-        if (removed) {
-            name.cancelUpdateTask()
-            name.setHidden(true)
-        }
-        return removed
+    fun remove(uuid: UUID, name: CustomNameImpl) {
+        if (storage.remove(uuid, name)) name.remove()
     }
 
     fun clear() {
-        storage.values.forEach { name ->
-            name.cancelUpdateTask()
-            name.setHidden(true)
-        }
+        storage.values.forEach { it.remove() }
         storage.clear()
     }
 

@@ -1,13 +1,13 @@
 [versions]
-kotlin = "2.4.20"
+kotlin = "2.5.0"
 
 shadow = "9.6.1"
 run-task = "3.1.0"
-paperweight = "2.0.0-beta.23"
+paperweight = "2.0.0-beta.24"
 sonatype-central-portal-publisher = "1.2.4"
 
-paper-api = "26.3.build.+"
-minestom = "26_3-SNAPSHOT"
+paper-api = "26.4.build.+"
+minestom = "2026.12.14a-26.4"
 
 adventure = "5.2.0"
 reflection-remapper = "0.1.3"
